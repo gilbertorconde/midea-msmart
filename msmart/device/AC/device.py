@@ -240,7 +240,7 @@ class AirConditioner(Device):
         self._cosy_sleep_mode = 0
         self._comfort_sleep = False
         self._diy = False
-        self._smart_eye = False
+        self._smart_eye = False  # Write only, status does not report it
         self._ventilation = False
         self._anti_cold = False
         self._night_light = False
@@ -402,7 +402,6 @@ class AirConditioner(Device):
             self._cosy_sleep_mode = res.cosy_sleep_mode
             self._comfort_sleep = res.comfort_sleep
             self._diy = res.diy
-            self._smart_eye = res.smart_eye
             self._ventilation = res.ventilation
             self._anti_cold = res.anti_cold
             self._night_light = res.night_light

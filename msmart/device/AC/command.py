@@ -1122,7 +1122,6 @@ class StateResponse(Response):
         self.cosy_sleep_mode = None
         self.comfort_sleep = None
         self.diy = None
-        self.smart_eye = None
         self.ventilation = None
         self.night_light = None
         self.anti_cold = None
@@ -1219,7 +1218,6 @@ class StateResponse(Response):
         self.eco = bool(payload[9] & 0x10)
         self.purifier = bool(payload[9] & 0x20)
         self.comfort_sleep = bool(payload[9] & 0x40)
-        self.smart_eye = bool(payload[9] & 0x80)  # localBodySense
 
         # Byte 10 (authoritative layout from praser0xC0)
         self.sleep = bool(payload[10] & 0x01)

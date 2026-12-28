@@ -219,7 +219,6 @@ class TestStateResponse(_TestResponseBase):
         "cosy_sleep_mode",
         "comfort_sleep",
         "diy",
-        "smart_eye",
         "ventilation",
         "night_light",
         "anti_cold",
@@ -273,8 +272,8 @@ class TestStateResponse(_TestResponseBase):
         payload = bytearray(BASE)
         # Byte 8: cosy sleep level 3, power save, low-frequency fan
         payload[8] = 0x03 | 0x08 | 0x10
-        # Byte 9: child sleep, natural wind, diy, comfort sleep, smart eye
-        payload[9] = 0x01 | 0x02 | 0x04 | 0x40 | 0x80
+        # Byte 9: child sleep, natural wind, diy, comfort sleep
+        payload[9] = 0x01 | 0x02 | 0x04 | 0x40
         # Byte 10: ventilation, night light, anti-cold, pmv, cool wind
         payload[10] = 0x08 | 0x10 | 0x20 | 0x40 | 0x80
         # Byte 16: water tank full error code
@@ -290,7 +289,6 @@ class TestStateResponse(_TestResponseBase):
         self.assertTrue(resp.natural_wind)
         self.assertTrue(resp.diy)
         self.assertTrue(resp.comfort_sleep)
-        self.assertTrue(resp.smart_eye)
         self.assertTrue(resp.ventilation)
         self.assertTrue(resp.night_light)
         self.assertTrue(resp.anti_cold)
