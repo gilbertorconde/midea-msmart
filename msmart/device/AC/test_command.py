@@ -85,19 +85,43 @@ class TestSetStateCommand(unittest.TestCase):
         """Test relative timer byte-to-minute decoding."""
         # Disabled (enable bit not set)
         self.assertEqual(StateResponse._decode_timer(0x7F, 0), 0)
+        # Enabled but no time set
+        self.assertEqual(StateResponse._decode_timer(0xFF, 0), 0)
 
         # Inverse of encode (remainder is supplied as the stored 15-x nibble)
         self.assertEqual(StateResponse._decode_timer(0x82, 15), 30)
         self.assertEqual(StateResponse._decode_timer(0x86, 15), 90)
         self.assertEqual(StateResponse._decode_timer(0x85, 13), 77)
 
-    def test_timer_round_trip(self) -> None:
-        """Test that encoding then decoding a timer is lossless within range."""
-        for minutes in [0, 1, 14, 15, 16, 30, 45, 60, 77, 90, 123, 600, 1439, 1440]:
-            timer_byte, remainder = SetStateCommand._encode_timer(minutes)
-            decoded = StateResponse._decode_timer(timer_byte, 15 - remainder)
-            self.assertEqual(decoded, minutes,
-                             msg=f"Round-trip failed for {minutes} minutes.")
+    def test_timer_matches_app(self) -> None:
+        """Test every timer value against the formulas used by the Midea app."""
+        for minutes in range(1, 24 * 60 + 1):
+            command = SetStateCommand()
+            command.on_timer = minutes
+            command.off_timer = 24 * 60 + 1 - minutes
+            body = command.tobytes()[10:-1]
+
+            for value, timer_byte, nibble in (
+                    (command.on_timer, body[4], body[6] >> 4),
+                    (command.off_timer, body[5], body[6] & 0xF)):
+                with self.subTest(minutes=value):
+                    # App encode: composeStandardSet
+                    self.assertEqual(timer_byte, 0x80 | value // 15)
+                    self.assertEqual(nibble, 15 - value % 15)
+                    # App decode: praser0xC0
+                    self.assertEqual(
+                        ((timer_byte & 0x7F) + 1) * 15 - nibble, value)
+                    self.assertEqual(
+                        StateResponse._decode_timer(timer_byte, nibble), value)
+
+    def test_tobytes_timer_valid(self) -> None:
+        """Test that the timer valid flag shares a byte with the fan speed."""
+        command = SetStateCommand()
+        command.fan_speed = 102
+        self.assertEqual(command.tobytes()[10:-1][3], 102)
+
+        command.timer_valid = True
+        self.assertEqual(command.tobytes()[10:-1][3], 0x80 | 102)
 
     def test_tobytes_timers(self) -> None:
         """Test that timers are encoded into the correct command body bytes."""

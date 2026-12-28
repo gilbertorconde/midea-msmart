@@ -1180,6 +1180,41 @@ class TestRefresh(unittest.IsolatedAsyncioTestCase):
                             for cmd in commands))
 
 
+class TestApplyTimers(unittest.IsolatedAsyncioTestCase):
+    # pylint: disable=protected-access
+
+    async def test_timer_valid_only_when_changed(self) -> None:
+        """Test that only a timer change marks the timers valid."""
+        device = AC(0, 0, 0)
+        with patch.object(device, "_send_commands_get_responses", return_value=[]) as send:
+            # Set, unrelated change, clear, unrelated change
+            for name, value, expected in (
+                    ("off_timer", 60, True), ("target_temperature", 22, False),
+                    ("off_timer", 0, True), ("target_temperature", 23, False)):
+                setattr(device, name, value)
+                await device.apply()
+                cmd = send.call_args.args[0]
+                self.assertEqual(cmd.timer_valid, expected, msg=name)
+
+    async def test_timer_set_during_apply(self) -> None:
+        """Test that a timer set while a command is in flight is still sent."""
+        device = AC(0, 0, 0)
+        sent = []
+
+        async def send(cmd) -> list:
+            sent.append((cmd.on_timer, cmd.off_timer, cmd.timer_valid))
+            if len(sent) == 1:
+                device.off_timer = 30
+            return []
+
+        device.on_timer = 90
+        with patch.object(device, "_send_commands_get_responses", send):
+            await device.apply()
+            await device.apply()
+
+        self.assertEqual(sent, [(90, 0, True), (90, 30, True)])
+
+
 class TestApplyDisplayCompensation(unittest.IsolatedAsyncioTestCase):
     # pylint: disable=protected-access
 

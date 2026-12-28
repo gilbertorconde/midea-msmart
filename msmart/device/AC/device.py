@@ -997,12 +997,12 @@ class AirConditioner(Device):
 
         cmd = self._build_set_state_command()
 
+        # Clear before sending so a timer set while awaiting is not lost
+        self._timer_dirty = False
+
         # Process any state responses from the device
         for response in await self._send_commands_get_responses(cmd):
             self._update_state(response)
-
-        # Timer change (if any) has now been sent
-        self._timer_dirty = False
 
         # Update properties if any need updating
         if len(self._updated_properties):

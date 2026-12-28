@@ -1148,8 +1148,8 @@ class StateResponse(Response):
         Returns 0 when the timer is disabled (enable bit not set). Inverse of
         SetStateCommand._encode_timer.
         """
-        # Bit 7 enables the timer.
-        if not (timer_byte & 0x80):
+        # Bit 7 enables the timer. 0x7F in the remaining bits means no time is set.
+        if not (timer_byte & 0x80) or timer_byte == 0xFF:
             return 0
 
         hours = (timer_byte & 0x7C) >> 2
