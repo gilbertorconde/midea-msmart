@@ -454,12 +454,13 @@ class TestCapabilitiesResponse(_TestResponseBase):
     EXPECTED_ATTRS = [
         "anion",
         "fan_silent", "fan_low", "fan_medium", "fan_high", "fan_auto", "fan_custom",
-        "breeze_away", "breeze_control", "breezeless", "cascade", "fresh_air",
+        "breeze_away", "breeze_away_direction", "breeze_control",
+        "breezeless", "cascade", "fresh_air",
         "swing_horizontal_angle", "swing_vertical_angle",
         "swing_horizontal", "swing_vertical", "swing_both",
         "dry_mode", "cool_mode", "heat_mode", "auto_mode",
         "aux_heat_mode", "aux_mode", "aux_electric_heat",
-        "eco", "ieco", "turbo", "freeze_protection",
+        "eco", "ieco_cool", "ieco_heat", "turbo_cool", "turbo_heat", "freeze_protection",
         "display_control", "filter_reminder",
         "min_temperature", "max_temperature",
         "energy_stats", "humidity", "target_humidity", "self_clean",
@@ -532,6 +533,16 @@ class TestCapabilitiesResponse(_TestResponseBase):
         self.assertEqual(resp._capabilities["turbo_heat"], False)
         self.assertEqual(resp._capabilities["turbo_cool"], False)
 
+        # Test BREEZE_AWAY_DIRECTION capability
+        self.assertEqual(_build_capability_response(
+            CapabilityId.BREEZE_AWAY_DIRECTION, 0)._capabilities["breeze_away_direction"], False)
+        self.assertEqual(_build_capability_response(
+            CapabilityId.BREEZE_AWAY_DIRECTION, 1)._capabilities["breeze_away_direction"], True)
+        self.assertEqual(_build_capability_response(
+            CapabilityId.BREEZE_AWAY_DIRECTION, 2)._capabilities["breeze_away_direction"], True)
+        self.assertEqual(_build_capability_response(
+            CapabilityId.BREEZE_AWAY_DIRECTION, 3)._capabilities["breeze_away_direction"], True)
+
     def test_capabilities(self) -> None:
         """Test that we decode capabilities responses as expected."""
         # https://github.com/mill1000/midea-ac-py/issues/13#issuecomment-1657485359
@@ -560,7 +571,7 @@ class TestCapabilitiesResponse(_TestResponseBase):
             "anion": False, "fan_silent": False,
             "fan_low": True, "fan_medium": True,
             "fan_high": True, "fan_auto": True,
-            "fan_custom": False, "breeze_away": False,
+            "fan_custom": False, "breeze_away": False, "breeze_away_direction": False,
             "breeze_control": False, "breezeless": False, "cascade": False, "fresh_air": False,
             "swing_horizontal_angle": False, "swing_vertical_angle": False,
             "swing_horizontal": True, "swing_vertical": True,
@@ -569,8 +580,8 @@ class TestCapabilitiesResponse(_TestResponseBase):
             "heat_mode": True, "auto_mode": True,
             "aux_heat_mode": False, "aux_mode": False,
             "aux_electric_heat": False,
-            "eco": True, "ieco": False,
-            "turbo": True, "freeze_protection": True,
+            "eco": True, "ieco_cool": False, "ieco_heat": False,
+            "turbo_cool": True, "turbo_heat": True, "freeze_protection": True,
             "display_control": False, "filter_reminder": False,
             "min_temperature": 16.0, "max_temperature": 30.0,
             "energy_stats": False, "humidity": False,
@@ -622,7 +633,7 @@ class TestCapabilitiesResponse(_TestResponseBase):
             "anion": False, "fan_silent": True,
             "fan_low": True, "fan_medium": True,
             "fan_high": True, "fan_auto": True,
-            "fan_custom": True, "breeze_away": False,
+            "fan_custom": True, "breeze_away": False, "breeze_away_direction": False,
             "breeze_control": False, "breezeless": False, "cascade": False, "fresh_air": False,
             "swing_horizontal_angle": False, "swing_vertical_angle": False,
             "swing_horizontal": True, "swing_vertical": True,
@@ -631,8 +642,8 @@ class TestCapabilitiesResponse(_TestResponseBase):
             "heat_mode": True, "auto_mode": True,
             "aux_heat_mode": False, "aux_mode": False,
             "aux_electric_heat": False,
-            "eco": True, "ieco": False,
-            "turbo": True, "freeze_protection": False,
+            "eco": True, "ieco_cool": False, "ieco_heat": False,
+            "turbo_cool": True, "turbo_heat": True, "freeze_protection": False,
             "display_control": False, "filter_reminder": False,
             "min_temperature": 16.0, "max_temperature": 30.0,
             "energy_stats": False, "humidity": False,
@@ -673,7 +684,7 @@ class TestCapabilitiesResponse(_TestResponseBase):
             "anion": False, "fan_silent": False,
             "fan_low": True, "fan_medium": True,
             "fan_high": True, "fan_auto": True,
-            "fan_custom": False, "breeze_away": False,
+            "fan_custom": False, "breeze_away": False, "breeze_away_direction": False,
             "breeze_control": False, "breezeless": False, "cascade": False, "fresh_air": False,
             "swing_horizontal_angle": False, "swing_vertical_angle": False,
             "swing_horizontal": False, "swing_vertical": False,
@@ -682,8 +693,8 @@ class TestCapabilitiesResponse(_TestResponseBase):
             "heat_mode": False, "auto_mode": True,
             "aux_heat_mode": False, "aux_mode": False,
             "aux_electric_heat": False,
-            "eco": True, "ieco": False,
-            "turbo": False, "freeze_protection": False,
+            "eco": True, "ieco_cool": False, "ieco_heat": False,
+            "turbo_cool": False, "turbo_heat": False, "freeze_protection": False,
             "display_control": True, "filter_reminder": True,
             "min_temperature": 16.0, "max_temperature": 30.0,
             "energy_stats": False, "humidity": False,
@@ -726,7 +737,7 @@ class TestCapabilitiesResponse(_TestResponseBase):
             "anion": False, "fan_silent": True,
             "fan_low": True, "fan_medium": True,
             "fan_high": True, "fan_auto": True,
-            "fan_custom": True, "breeze_away": False,
+            "fan_custom": True, "breeze_away": False, "breeze_away_direction": False,
             "breeze_control": False, "breezeless": False, "cascade": False, "fresh_air": False,
             "swing_horizontal_angle": False, "swing_vertical_angle": False,
             "swing_horizontal": False, "swing_vertical": True,
@@ -735,8 +746,8 @@ class TestCapabilitiesResponse(_TestResponseBase):
             "heat_mode": False, "auto_mode": True,
             "aux_heat_mode": False, "aux_mode": False,
             "aux_electric_heat": False,
-            "eco": True, "ieco": False,
-            "turbo": True, "freeze_protection": False,
+            "eco": True, "ieco_cool": False, "ieco_heat": False,
+            "turbo_cool": True, "turbo_heat": False, "freeze_protection": False,
             "display_control": True, "filter_reminder": True,
             "min_temperature": 16.0, "max_temperature": 30.0,
             "energy_stats": False, "humidity": False,
@@ -839,7 +850,7 @@ class TestCapabilitiesResponse(_TestResponseBase):
             "anion": True, "fan_silent": True,
             "fan_low": True, "fan_medium": True,
             "fan_high": True, "fan_auto": True,
-            "fan_custom": True, "breeze_away": False,
+            "fan_custom": True, "breeze_away": False, "breeze_away_direction": False,
             "breeze_control": True, "breezeless": False, "cascade": False, "fresh_air": False,
             "swing_horizontal_angle": False, "swing_vertical_angle": False,
             "swing_horizontal": True, "swing_vertical": True,
@@ -848,8 +859,8 @@ class TestCapabilitiesResponse(_TestResponseBase):
             "heat_mode": True, "auto_mode": True,
             "aux_heat_mode": False, "aux_mode": False,
             "aux_electric_heat": False,
-            "eco": True, "ieco": False,
-            "turbo": True, "freeze_protection": True,
+            "eco": True, "ieco_cool": False, "ieco_heat": False,
+            "turbo_cool": True, "turbo_heat": True, "freeze_protection": True,
             "display_control": False, "filter_reminder": False,
             "min_temperature": 16.0, "max_temperature": 30.0,
             "energy_stats": False, "humidity": True,
@@ -935,6 +946,21 @@ class TestCapabilitiesResponse(_TestResponseBase):
         self.assertIn("cascade", resp._capabilities)
         self.assertEqual(resp.cascade, True)
 
+    def test_capabilities_breeze_away_direction(self) -> None:
+        """Test that we decode capabilities that include breeze away direction support."""
+        self.maxDiff = None
+
+        # https://github.com/mill1000/midea-ac-py/issues/359#issuecomment-3028509967
+        # Payload advertises BREEZE_AWAY_DIRECTION and CASCADE
+        TEST_CAPABILITIES_RESPONSE = bytes.fromhex(
+            "aa3bac00000000000303b50a1e02010113020101220201001902010039000101580001024200010159000101090001010a000101000000000000cfbf")
+
+        resp = self._test_build_response(TEST_CAPABILITIES_RESPONSE)
+        resp = cast(CapabilitiesResponse, resp)
+
+        self.assertIn("breeze_away_direction", resp._capabilities)
+        self.assertEqual(resp.breeze_away_direction, True)
+
     def test_capabilities_out_silent(self) -> None:
         """Test that we decode the OUT_SILENT capability correctly from a real PortaSplit payload."""
         # Real payload from a PortaSplit device containing ID 0x00CD with value 0x03
@@ -961,7 +987,8 @@ class TestCapabilitiesResponse(_TestResponseBase):
         self.assertIn("ieco", resp._capabilities)
         self.assertNotIn("ieco_end", resp._capabilities)
 
-        self.assertEqual(resp.ieco, True)
+        self.assertEqual(resp.ieco_cool, True)
+        self.assertEqual(resp.ieco_heat, False)
         self.assertEqual(resp.ieco_number, 1)
 
     def test_capabilities_ieco_ecomaster(self) -> None:
@@ -977,7 +1004,8 @@ class TestCapabilitiesResponse(_TestResponseBase):
         self.assertIn("ieco", resp._capabilities)
         self.assertIn("ieco_end", resp._capabilities)
 
-        self.assertEqual(resp.ieco, True)
+        self.assertEqual(resp.ieco_cool, True)
+        self.assertEqual(resp.ieco_heat, True)
         self.assertEqual(resp.ieco_number, 8)
 
 
@@ -1020,6 +1048,16 @@ class TestSetPropertiesCommand(unittest.TestCase):
             (PropertyId.BREEZE_CONTROL, 0x04): bytes([0x04]),
             (PropertyId.BREEZE_CONTROL, 0x00): bytes([0x00]),
 
+            # Breeze away direction: Passthru
+            (PropertyId.BREEZE_AWAY_DIRECTION, 0x02): bytes([0x02]),
+            (PropertyId.BREEZE_AWAY_DIRECTION, 0x03): bytes([0x03]),
+
+            # Buzzer/Sound: 0x01 - On, 0x00 - Off
+            (PropertyId.BUZZER, True): bytes([0x01]),
+            (PropertyId.BUZZER, False): bytes([0x00]),
+            (PropertyId.SOUND, True): bytes([0x01]),
+            (PropertyId.SOUND, False): bytes([0x00]),
+
             # IECO: 13 bytes ieco_frame, ieco_number, ieco_switch, ...
             (PropertyId.IECO, (1, True)): bytes([0, 1, 1]) + bytes(10),
             (PropertyId.IECO, (1, False)): bytes([0, 1, 0]) + bytes(10),
@@ -1029,9 +1067,10 @@ class TestSetPropertiesCommand(unittest.TestCase):
             (PropertyId.CASCADE, 1): bytes([1, 1]),
             (PropertyId.CASCADE, 2): bytes([1, 2]),
 
-            # Fresh air: 3 bytes switch, fan_speed, temp
-            (PropertyId.FRESH_AIR, (True, 60)): bytes([1, 60, 0]),
-            (PropertyId.FRESH_AIR, (False, 0)): bytes([0, 0, 0]),
+            # Fresh air: 3 bytes power, fan speed, fixed 0xFF
+            (PropertyId.FRESH_AIR, 100): bytes([0x01, 0x64, 0xFF]),
+            (PropertyId.FRESH_AIR, 60): bytes([0x01, 0x3C, 0xFF]),
+            (PropertyId.FRESH_AIR, 0): bytes([0x00, 0x00, 0xFF]),
 
             # Out Silent: 0x03 - On, 0x00 - Off
             (PropertyId.OUT_SILENT, True): bytes([0x03]),
@@ -1089,8 +1128,13 @@ class TestPropertiesResponse(_TestResponseBase):
             (PropertyId.BREEZE_CONTROL, bytes([0x04])): 0x04,
             (PropertyId.BREEZE_CONTROL, bytes([0x00])): 0x00,
 
-            # Buzzer: Don't decode
-            (PropertyId.BUZZER, bytes([0x00])): None,
+            # Breeze away direction: Passthru
+            (PropertyId.BREEZE_AWAY_DIRECTION, bytes([0x02])): 0x02,
+            (PropertyId.BREEZE_AWAY_DIRECTION, bytes([0x03])): 0x03,
+
+            # Sound: 0x01 - On, 0x00 - Off
+            (PropertyId.SOUND, bytes([0x01])): True,
+            (PropertyId.SOUND, bytes([0x00])): False,
 
             # IECO: 2 bytes
             (PropertyId.IECO, bytes([0x00, 0x00])): False,
@@ -1101,9 +1145,10 @@ class TestPropertiesResponse(_TestResponseBase):
             (PropertyId.CASCADE, bytes([0x01, 0x01])): 1,
             (PropertyId.CASCADE, bytes([0x01, 0x02])): 2,
 
-            # Fresh air: 3 bytes switch, fan_speed, temp -> (on, fan_speed)
-            (PropertyId.FRESH_AIR, bytes([0x01, 60, 22])): (True, 60),
-            (PropertyId.FRESH_AIR, bytes([0x00, 0x00, 0x00])): (False, 0),
+            # Fresh air: 3 bytes power, fan speed, fixed 0xFF
+            (PropertyId.FRESH_AIR, bytes([0x01, 0x64, 0xFF])): 100,
+            (PropertyId.FRESH_AIR, bytes([0x01, 0x3C, 0xFF])): 60,
+            (PropertyId.FRESH_AIR, bytes([0x00, 0x28, 0xFF])): 0,
 
             # Out Silent: 0x03 - On, 0x00 - Off
             (PropertyId.OUT_SILENT, bytes([0x03])): True,
@@ -1268,6 +1313,53 @@ class TestResponseConstruct(_TestResponseBase):
 
         with self.assertRaises(InvalidFrameException):
             Response.construct(TEST_RESPONSE_TYPE_CC)
+
+
+class TestSetFollowMeTemperatureCommand(unittest.TestCase):
+
+    def test_payload_layout(self) -> None:
+        """Test that the follow me temperature frame has the expected layout."""
+        command = SetFollowMeTemperatureCommand()
+        command.temperature = 23.0
+        command.beep_on = False
+        frame = command.tobytes()
+
+        # Frame header and type
+        self.assertEqual(frame[0], 0xAA)
+        self.assertEqual(frame[2], DeviceType.AIR_CONDITIONER)
+        self.assertEqual(frame[9], FrameType.QUERY)
+
+        # Strip header, message id, CRC and checksum
+        payload = frame[10:-3]
+        self.assertEqual(len(payload), 11)
+
+        # Fixed prefix
+        self.assertEqual(payload[0:5], bytes([0x41, 0x23, 0x00, 0xFF, 0x01]))
+
+        # 23 C -> 23 * 2 + 50 = 96
+        self.assertEqual(payload[5], 96)
+
+        # Remainder is zero padding
+        self.assertEqual(payload[6:], bytes(5))
+
+        # Whole frame validates
+        Frame.validate(frame, DeviceType.AIR_CONDITIONER)
+
+    def test_temperature_encoding(self) -> None:
+        """Test temperature encoding, rounding and clamping."""
+        encode = SetFollowMeTemperatureCommand()._encode_temperature
+
+        # Standard Midea encoding T * 2 + 50
+        self.assertEqual(encode(0), 50)
+        self.assertEqual(encode(20), 90)
+        self.assertEqual(encode(23.5), 97)
+        self.assertEqual(encode(37), 124)
+
+        # Rounds to nearest 0.5 C
+        self.assertEqual(encode(23.2), encode(23.0))
+        self.assertEqual(encode(23.3), encode(23.5))
+        self.assertEqual(encode(23.7), encode(23.5))
+        self.assertEqual(encode(23.8), encode(24.0))
 
 
 class TestGetGroupDataCommand(unittest.TestCase):

@@ -42,7 +42,7 @@ class CapabilityId(IntEnum):
     FSU_SMART_COOL = 0x0049  # Floor-standing Unit, "Prevent Super Cool"
     FRESH_AIR = 0x004B
     PARENT_CONTROL = 0x0051  # ??
-    PREVENT_STRAIGHT_WIND_SELECT = 0x0058  # ??
+    BREEZE_AWAY_DIRECTION = 0x0058  # AKA "Prevent Straight Wind Select"
     CASCADE = 0x0059  # AKA "Wind Around"
     FSU_STERILIZE = 0x005A  # Floor-standing Unit
     FSU_AMBIENT_LIGHT = 0x005A  # Floor-standing Unit
@@ -85,7 +85,7 @@ class CapabilityId(IntEnum):
     FAHRENHEIT = 0x0222
     DISPLAY_CONTROL = 0x0224
     TEMPERATURES = 0x0225
-    BUZZER = 0x022C  # TODO Reference refers to this as "sound". Is this different then buzzer?
+    SOUND = 0x022C
     MAIN_HORIZONTAL_GUIDE_STRIP = 0x0230  # ??
     SUP_HORIZONTAL_GUIDE_STRIP = 0x0231  # ??
     TWINS_MACHINE = 0x0232  # ??
@@ -104,17 +104,20 @@ class PropertyId(IntEnum):
     BREEZE_CONTROL = 0x0043  # AKA "FA No Wind Sense"
     RATE_SELECT = 0x0048
     FRESH_AIR = 0x004B
+    BREEZE_AWAY_DIRECTION = 0x0058  # AKA "Prevent Straight Wind Select"
     CASCADE = 0x0059  # AKA "Wind Around"
     FLASH = 0x0067  # AKA "Jet Cool"
     OUT_SILENT = 0x00CD  # Portasplit outdoor silent mode
     IECO = 0x00E3
     ANION = 0x021E
+    SOUND = 0x022C
 
     @property
     def _supported(self) -> bool:
         """Check if a property ID is supported/tested."""
         return self in [
             PropertyId.BREEZE_AWAY,
+            PropertyId.BREEZE_AWAY_DIRECTION,
             PropertyId.BREEZE_CONTROL,
             PropertyId.BREEZELESS,
             PropertyId.BUZZER,
@@ -125,6 +128,7 @@ class PropertyId(IntEnum):
             PropertyId.OUT_SILENT,
             PropertyId.RATE_SELECT,
             PropertyId.SELF_CLEAN,
+            PropertyId.SOUND,
             PropertyId.SWING_LR_ANGLE,
             PropertyId.SWING_UD_ANGLE,
         ]
@@ -134,7 +138,7 @@ class PropertyId(IntEnum):
         if not self._supported:
             raise NotImplementedError(f"{repr(self)} decode is not supported.")
 
-        if self in [PropertyId.BREEZELESS, PropertyId.FLASH, PropertyId.SELF_CLEAN]:
+        if self in [PropertyId.BREEZELESS, PropertyId.FLASH, PropertyId.SELF_CLEAN, PropertyId.SOUND]:
             return bool(data[0])
         elif self == PropertyId.BREEZE_AWAY:
             return data[0] == 2
@@ -144,8 +148,8 @@ class PropertyId(IntEnum):
             # data[0] - wind_around, data[1] - wind_around_ud
             return data[1] if data[0] else 0
         elif self == PropertyId.FRESH_AIR:
-            # data[0] - switch, data[1] - fan speed (0-100), data[2] - temp
-            return (bool(data[0]), data[1])
+            # data[0] - power, data[1] - fan speed (0-100), data[2] - temperature
+            return data[1] if data[0] else 0
         elif self == PropertyId.IECO:
             # data[0] - ieco_number, data[1] - ieco_switch
             return bool(data[1])
@@ -165,9 +169,8 @@ class PropertyId(IntEnum):
             # data[0] - wind_around, data[1] - wind_around_ud
             return bytes([1 if args[0] else 0, args[0]])
         elif self == PropertyId.FRESH_AIR:
-            # args[0] is a (power, fan_speed) tuple
-            power, fan_speed = args[0]
-            return bytes([1 if power else 0, fan_speed & 0xFF, 0])
+            # data[0] - power, data[1] - fan speed (0-100), data[2] - fixed
+            return bytes([1 if args[0] else 0, args[0], 0xFF])
         elif self == PropertyId.IECO:
             # ieco_frame, ieco_number, ieco_switch, ...
             return bytes([0, *args[0]]) + bytes(10)
@@ -246,6 +249,48 @@ class GetStateCommand(Command):
             0x00, 0x00, 0x00, 0x00,
             # Unknown
             0x03,
+        ]))
+
+
+class SetFollowMeTemperatureCommand(Command):
+    """Command to report an external "Follow Me" temperature to the device."""
+
+    def __init__(self) -> None:
+        super().__init__(frame_type=FrameType.QUERY)
+
+        self.beep_on = True
+        self.temperature: Optional[float] = None
+
+    def _encode_temperature(self, temperature: Optional[float]) -> int:
+        """Encode a temperature to the device format (T * 2 + 50)."""
+        if temperature is None:
+            return 0xFF
+
+        # Round to nearest 0.5 degree
+        temperature = round(temperature * 2) / 2
+
+        return int(temperature * 2 + 50) & 0xFF
+
+    def tobytes(self) -> bytes:  # pyright: ignore[reportIncompatibleMethodOverride] # nopep8
+        beep = 0x40 if self.beep_on else 0
+
+        return super().tobytes(bytes([
+            # Get state
+            0x41,
+            # Flags
+            self.CONTROL_SOURCE | beep | 0x21,
+            # Fixed
+            0x00, 0xFF,
+            # Follow me temperature
+            0x01,
+            # Temperature
+            self._encode_temperature(self.temperature),
+            # Unused
+            0x00,
+            0x00,
+            0x00,
+            0x00,
+            0x00,
         ]))
 
 
@@ -401,9 +446,11 @@ class SetStateCommand(Command):
 
         # Build relative countdown timer bytes
         on_timer_byte, on_timer_remainder = self._encode_timer(self.on_timer)
-        off_timer_byte, off_timer_remainder = self._encode_timer(self.off_timer)
+        off_timer_byte, off_timer_remainder = self._encode_timer(
+            self.off_timer)
         # Shared minutes byte stores the inverted remainder in each nibble
-        timer_minutes = ((15 - on_timer_remainder) << 4) | (15 - off_timer_remainder)
+        timer_minutes = ((15 - on_timer_remainder) <<
+                         4) | (15 - off_timer_remainder)
 
         # Byte 8 - follow-me + alt turbo, plus cosy sleep level (bits 0-1),
         # power save (bit 3) and low-frequency fan (bit 4)
@@ -653,9 +700,10 @@ class CapabilitiesResponse(Response):
             CapabilityId.AUX_FAN_SPEED_CONTROL: reader("aux_fan_speed", get_value(1)),
             CapabilityId.AUX_HEAT_FAN_SPEED_CONTROL: reader("aux_heat_fan_speed", get_value(1)),
             CapabilityId.BREEZE_AWAY: reader("breeze_away", get_value(1)),
+            CapabilityId.BREEZE_AWAY_DIRECTION: reader("breeze_away_direction", any_of([1, 2, 3])),
             CapabilityId.BREEZE_CONTROL: reader("breeze_control", get_value(1)),
             CapabilityId.BREEZELESS: reader("breezeless", get_value(1)),
-            CapabilityId.BUZZER:  reader("buzzer", get_value(1)),
+            CapabilityId.SOUND:  reader("sound", get_value(1)),
             CapabilityId.CASCADE:  reader("cascade", get_value(1)),
             CapabilityId.DISPLAY_CONTROL: reader("display_control", any_of([1, 2, 100])),
             CapabilityId.ENERGY: [
@@ -672,7 +720,6 @@ class CapabilitiesResponse(Response):
                 reader("fan_auto", any_of([4, 5, 6, 9])),
                 reader("fan_custom", get_value(1)),
             ],
-            CapabilityId.FRESH_AIR: reader("fresh_air", get_value(1)),
             CapabilityId.FILTER_REMIND: [
                 reader("filter_notice", any_of([1, 2, 4])),
                 reader("filter_clean", any_of([3, 4])),
@@ -836,10 +883,6 @@ class CapabilitiesResponse(Response):
     def anion(self) -> bool:
         return self._capabilities.get("anion", False)
 
-    @property
-    def fresh_air(self) -> bool:
-        return self._capabilities.get("fresh_air", False)
-
     # TODO rethink these properties for fan speed, operation mode and swing mode
     # Surely there's a better way than define props for each possible cap
     @property
@@ -871,6 +914,10 @@ class CapabilitiesResponse(Response):
         return self._capabilities.get("breeze_away", False)
 
     @property
+    def breeze_away_direction(self) -> bool:
+        return self._capabilities.get("breeze_away_direction", False)
+
+    @property
     def breeze_control(self) -> bool:
         return self._capabilities.get("breeze_control", False)
 
@@ -889,6 +936,10 @@ class CapabilitiesResponse(Response):
     @property
     def fresh_air(self) -> bool:
         return self._capabilities.get("fresh_air", False)
+
+    @property
+    def sound(self) -> bool:
+        return self._capabilities.get("sound", False)
 
     @property
     def swing_horizontal_angle(self) -> bool:
@@ -944,11 +995,16 @@ class CapabilitiesResponse(Response):
         return self._capabilities.get("eco", False)
 
     @property
-    def ieco(self) -> bool:
-        # TODO iECO can be cool, heat or both
+    def ieco_cool(self) -> bool:
         ieco = self._capabilities.get("ieco", 0)
         ieco_end = self._capabilities.get("ieco_end", 0)
-        return ieco in [1, 3, 4, 8] or ieco_end in [1, 2, 3, 8]
+        return ieco in [1, 3, 8] or ieco_end in [1, 2, 8]
+
+    @property
+    def ieco_heat(self) -> bool:
+        ieco = self._capabilities.get("ieco", 0)
+        ieco_end = self._capabilities.get("ieco_end", 0)
+        return ieco in [3, 4, 8] or ieco_end in [2, 3, 8]
 
     @property
     def ieco_number(self) -> int:
@@ -962,9 +1018,12 @@ class CapabilitiesResponse(Response):
         return 1
 
     @property
-    def turbo(self) -> bool:
-        return (self._capabilities.get("turbo_heat", False)
-                or self._capabilities.get("turbo_cool", False))
+    def turbo_cool(self) -> bool:
+        return self._capabilities.get("turbo_cool", False)
+
+    @property
+    def turbo_heat(self) -> bool:
+        return self._capabilities.get("turbo_heat", False)
 
     @property
     def freeze_protection(self) -> bool:
@@ -1089,7 +1148,7 @@ class StateResponse(Response):
         Returns 0 when the timer is disabled (enable bit not set). Inverse of
         SetStateCommand._encode_timer.
         """
-        # Bit 7 indicates whether the timer is enabled
+        # Bit 7 enables the timer.
         if not (timer_byte & 0x80):
             return 0
 
@@ -1136,7 +1195,8 @@ class StateResponse(Response):
 
         # Relative countdown timers. The shared minutes byte stores the inverted
         # power-on remainder in the high nibble and power-off remainder in the low nibble.
-        self.on_timer = self._decode_timer(payload[4], (payload[6] & 0xF0) >> 4)
+        self.on_timer = self._decode_timer(
+            payload[4], (payload[6] & 0xF0) >> 4)
         self.off_timer = self._decode_timer(payload[5], payload[6] & 0xF)
 
         # Swing mode

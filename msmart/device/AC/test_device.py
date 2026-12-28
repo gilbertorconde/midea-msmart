@@ -1,6 +1,6 @@
 import logging
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from .command import (CapabilitiesResponse, GetGroupDataCommand,
                       GetPropertiesCommand, GetStateCommand, Group1Response,
@@ -58,7 +58,7 @@ class TestDeviceEnums(unittest.TestCase):
     def test_device_enums(self) -> None:
         """Test AuxHeatMode enum conversion from value/name."""
 
-        ENUM_CLASSES = [AC.AuxHeatMode, AC.BreezeMode,
+        ENUM_CLASSES = [AC.AuxHeatMode, AC.BreezeAwayDirection, AC.BreezeMode,
                         AC.FanSpeed, AC.OperationalMode,
                         AC.RateSelect, AC.SwingAngle, AC.SwingMode]
 
@@ -271,13 +271,13 @@ class TestUpdateStateFromResponse(unittest.TestCase):
         """Test parsing of fresh air properties."""
         TEST_RESPONSES = {
             # Real captures from a Midea Gaia (12HRFN8-I), property 0x004B.
-            # On, payload 01 50 52 -> power on, fan speed 0x50 (80)
+            # On, payload 01 50 52 -> power on, fan speed 0x50 (80 = High)
             bytes.fromhex("aa15ac00000000000303b1014b000003015052001680"):
-                (True, 80),
+                AC.FreshAirFanSpeed.HIGH,
             # Off, payload 00 28 4f -> power off. Note the device still reports a
-            # non-zero speed byte (0x28 = 40) when off.
+            # non-zero speed byte (0x28) when off, so OFF is gated on the power byte.
             bytes.fromhex("aa15ac00000000000303b1014b00000300284f00368c"):
-                (False, 40),
+                AC.FreshAirFanSpeed.OFF,
         }
 
         for response, expected in TEST_RESPONSES.items():
@@ -289,9 +289,7 @@ class TestUpdateStateFromResponse(unittest.TestCase):
             device = AC(0, 0, 0)
             device._update_state(resp)
 
-            fresh_air, fan_speed = expected
-            self.assertEqual(device.fresh_air, fresh_air)
-            self.assertEqual(device.fresh_air_fan_speed, fan_speed)
+            self.assertEqual(device.fresh_air_fan_speed, expected)
 
     def test_energy_usage_response(self) -> None:
         """Test parsing of Group4Response into device state."""
@@ -515,6 +513,7 @@ class TestCapabilities(unittest.TestCase):
                                                             AC.FanSpeed.MEDIUM,
                                                             AC.FanSpeed.HIGH,
                                                             AC.FanSpeed.MAX,  # Supports custom
+                                                            AC.FanSpeed.MIN,  # Supports custom
                                                             AC.FanSpeed.AUTO,
                                                             ])
 
@@ -553,6 +552,36 @@ class TestCapabilities(unittest.TestCase):
                                                               ])
 
         # TODO find device with 5 levels of rate select
+
+    def test_ieco(self) -> None:
+        """Test ieco cool-only device capability."""
+        # https://github.com/mill1000/midea-msmart/issues/148#issuecomment-2271734098
+        CAPABILITIES_PAYLOAD = bytes.fromhex(
+            "b5071f0201002c020101160201043900010151000101e3000101130201010002")
+
+        device = AC(0, 0, 0)
+        with memoryview(CAPABILITIES_PAYLOAD) as payload:
+            resp = CapabilitiesResponse(payload)
+            device._update_capabilities(resp)
+
+        self.assertEqual(device.supports_ieco_cool, True)
+        self.assertEqual(device.supports_ieco_heat, False)
+        self.assertEqual(device.supports_ieco, True)
+
+    def test_ieco_ecomaster(self) -> None:
+        """Test ieco ECOMaster device capability (both cool and heat)."""
+        # https://github.com/mill1000/midea-ac-py/issues/426#issue-4693037160
+        CAPABILITIES_PAYLOAD = bytes.fromhex(
+            "b50f120201001402010015020101160201041a02010110020101250207203c203c203c002402010151000101e3000208086700010495000101980001017c000100cd0001000100")
+
+        device = AC(0, 0, 0)
+        with memoryview(CAPABILITIES_PAYLOAD) as payload:
+            resp = CapabilitiesResponse(payload)
+            device._update_capabilities(resp)
+
+        self.assertEqual(device.supports_ieco_cool, True)
+        self.assertEqual(device.supports_ieco_heat, True)
+        self.assertEqual(device.supports_ieco, True)
 
     def test_breeze_modes(self) -> None:
         """Test breeze mode capabilities."""
@@ -673,7 +702,7 @@ class TestCapabilities(unittest.TestCase):
         self.assertEqual(device.supports_out_silent, True)
 
 
-class TestSetState(unittest.TestCase):
+class TestSetState(unittest.IsolatedAsyncioTestCase):
     """Test setting device state."""
 
     def test_properties_breeze_control(self) -> None:
@@ -744,6 +773,44 @@ class TestSetState(unittest.TestCase):
         self.assertIn(PropertyId.BREEZE_AWAY, device._updated_properties)
         self.assertNotIn(PropertyId.BREEZE_CONTROL, device._updated_properties)
 
+    def test_properties_breeze_away_direction(self) -> None:
+        """Test setting breeze away direction property without breeze control."""
+
+        # Create dummy device with breeze away direction
+        device = AC(0, 0, 0)
+        device._capabilities.set(AC.Capability.BREEZE_AWAY_DIRECTION)
+        device._capabilities.set(AC.Capability.BREEZE_AWAY)
+
+        # Set breeze away direction
+        device.breeze_away_direction = AC.BreezeAwayDirection.DOWN
+
+        self.assertEqual(
+            device.breeze_away_direction, AC.BreezeAwayDirection.DOWN)
+
+        self.assertIn(
+            PropertyId.BREEZE_AWAY_DIRECTION, device._updated_properties)
+        self.assertIn(PropertyId.BREEZE_AWAY, device._updated_properties)
+        self.assertNotIn(PropertyId.BREEZE_CONTROL, device._updated_properties)
+
+    def test_properties_breeze_away_direction_breeze_control(self) -> None:
+        """Test setting breeze away direction on a breeze control device."""
+
+        # Create dummy device with breeze control
+        device = AC(0, 0, 0)
+        device._capabilities.set(AC.Capability.BREEZE_AWAY_DIRECTION)
+        device._capabilities.set(AC.Capability.BREEZE_CONTROL)
+
+        # Set breeze away direction
+        device.breeze_away_direction = AC.BreezeAwayDirection.DOWN
+
+        self.assertEqual(
+            device.breeze_away_direction, AC.BreezeAwayDirection.DOWN)
+
+        self.assertIn(
+            PropertyId.BREEZE_AWAY_DIRECTION, device._updated_properties)
+        self.assertIn(PropertyId.BREEZE_CONTROL, device._updated_properties)
+        self.assertNotIn(PropertyId.BREEZE_AWAY, device._updated_properties)
+
     def test_properties_flash(self) -> None:
         """Test setting flash cool/heat property."""
 
@@ -775,31 +842,6 @@ class TestSetState(unittest.TestCase):
 
         # Assert correct property is being updated
         self.assertIn(PropertyId.CASCADE, device._updated_properties)
-
-    def test_properties_fresh_air(self) -> None:
-        """Test setting fresh air property."""
-
-        # Create dummy device with fresh air
-        device = AC(0, 0, 0)
-        device._capabilities.set(AC.Capability.FRESH_AIR)
-        self.assertTrue(device.supports_fresh_air)
-
-        # Enable fresh air and set a fan speed
-        device.fresh_air = True
-        device.fresh_air_fan_speed = 70
-
-        # Assert state is expected
-        self.assertEqual(device.fresh_air, True)
-        self.assertEqual(device.fresh_air_fan_speed, 70)
-
-        # Assert correct property is being updated and packs as (on, speed)
-        self.assertIn(PropertyId.FRESH_AIR, device._updated_properties)
-        self.assertEqual(device._PROPERTY_MAP[PropertyId.FRESH_AIR](device),
-                         (True, 70))
-
-        # Fan speed is clamped to 0-100
-        device.fresh_air_fan_speed = 250
-        self.assertEqual(device.fresh_air_fan_speed, 100)
 
     def test_extended_toggles_apply_to_command(self) -> None:
         """Test extended classic-protocol toggles flow into the SetStateCommand."""
@@ -857,6 +899,91 @@ class TestSetState(unittest.TestCase):
 
         # Assert correct property is being updated
         self.assertIn(PropertyId.OUT_SILENT, device._updated_properties)
+
+    def test_properties_sound(self) -> None:
+        """Test setting sound property."""
+
+        # Create dummy device with sound
+        device = AC(0, 0, 0)
+        device._capabilities.set(AC.Capability.SOUND)
+
+        # Enable sound
+        device.sound = True
+
+        # Assert state is expected
+        self.assertEqual(device.sound, True)
+
+        # Assert correct property is being updated
+        self.assertIn(PropertyId.SOUND, device._updated_properties)
+
+    def test_properties_ieco(self) -> None:
+        """Test ieco supported and updated properties for all capability combinations."""
+        # Cool only
+        device = AC(0, 0, 0)
+        device._capabilities.set(AC.Capability.IECO_COOL, True)
+        device._capabilities.set(AC.Capability.IECO_HEAT, False)
+        device._update_supported_properties()
+        self.assertIn(PropertyId.IECO, device._supported_properties)
+
+        device.ieco = True
+        self.assertIn(PropertyId.IECO, device._updated_properties)
+
+        # Heat only
+        device = AC(0, 0, 0)
+        device._capabilities.set(AC.Capability.IECO_COOL, False)
+        device._capabilities.set(AC.Capability.IECO_HEAT, True)
+        device._update_supported_properties()
+        self.assertIn(PropertyId.IECO, device._supported_properties)
+
+        device.ieco = True
+        self.assertIn(PropertyId.IECO, device._updated_properties)
+
+        # Both
+        device = AC(0, 0, 0)
+        device._capabilities.set(AC.Capability.IECO_COOL, True)
+        device._capabilities.set(AC.Capability.IECO_HEAT, True)
+        device._update_supported_properties()
+        self.assertIn(PropertyId.IECO, device._supported_properties)
+
+        device.ieco = True
+        self.assertIn(PropertyId.IECO, device._updated_properties)
+
+        # Neither
+        device = AC(0, 0, 0)
+        device._capabilities.set(AC.Capability.IECO_COOL, False)
+        device._capabilities.set(AC.Capability.IECO_HEAT, False)
+        device._update_supported_properties()
+        self.assertNotIn(PropertyId.IECO, device._supported_properties)
+
+    async def test_apply_properties_beep(self) -> None:
+        """Test that apply() always sends the beep property"""
+
+        # Create dummy device
+        device = AC(0, 0, 0)
+
+        # Enable an unrelated property
+        device._supported_properties.add(PropertyId.IECO)
+        device.ieco = True
+
+        # Patch to prevent network access and catch SetPropertiesCommand construction
+        with (
+            patch(
+                "msmart.device.AC.device.AirConditioner._send_commands_get_responses", return_value=[]),
+            patch("msmart.device.AC.device.SetPropertiesCommand", autospec=True) as patched_class
+        ):
+
+            # Apply changed settings
+            await device.apply()
+
+            # Assert patched method was awaited
+            patched_class.assert_called_once()
+
+            # Get call arguments
+            args, _kwargs = patched_class.call_args
+            props = args[0]
+
+            # Assert buzzer present
+            self.assertIn(PropertyId.BUZZER, props)
 
 
 class TestRefresh(unittest.IsolatedAsyncioTestCase):
@@ -1276,6 +1403,95 @@ class TestSendCommandGetResponse(unittest.IsolatedAsyncioTestCase):
             patched_method.assert_awaited()
 
 
+class TestSetFollowMeTemperature(unittest.IsolatedAsyncioTestCase):
+    """Test sending an external follow me temperature."""
+
+    async def test_follow_me_enabled(self) -> None:
+        """Test when the device accepts the command and reports follow me is enabled."""
+        TEST_RESPONSE = bytes.fromhex(
+            "aa23ac00000000000303c00145660000003c0010045c6b20000000000000000000020d79")
+
+        # Create a dummy device with follow me disabled
+        device = AC(0, 0, 0)
+        self.assertFalse(device.follow_me)
+
+        # Create state response and force follow me on
+        resp = Response.construct(TEST_RESPONSE)
+        self.assertEqual(type(resp), StateResponse)
+        resp.follow_me = True
+
+        with patch("msmart.device.AC.device.AirConditioner._send_commands_get_responses", return_value=[resp]) as patched_method:
+            await device.send_follow_me_temperature(21.0)
+
+            patched_method.assert_awaited_once()
+
+        # Assert state was updated from the response
+        self.assertTrue(device.follow_me)
+
+    async def test_follow_me_not_enabled(self) -> None:
+        """Test a warning is logged when the device does not enable follow me."""
+        TEST_RESPONSE = bytes.fromhex(
+            "aa23ac00000000000303c00145660000003c0010045c6b20000000000000000000020d79")
+
+        # Create a dummy device
+        device = AC(0, 0, 0)
+
+        # Create state response and force follow me off
+        resp = Response.construct(TEST_RESPONSE)
+        self.assertEqual(type(resp), StateResponse)
+        resp.follow_me = False
+
+        with (
+            self.assertLogs("msmart", logging.WARNING) as log,
+            patch("msmart.device.AC.device.AirConditioner._send_commands_get_responses",
+                  return_value=[resp]),
+        ):
+            await device.send_follow_me_temperature(21.0)
+
+            self.assertRegex(
+                "\n".join(log.output), "follow me is not enabled.")
+
+        self.assertFalse(device.follow_me)
+
+    async def test_no_response(self) -> None:
+        """Test a warning is logged when the device does not respond."""
+
+        # Create a dummy device
+        device = AC(0, 0, 0)
+
+        with (
+            self.assertLogs("msmart", logging.WARNING) as log,
+            patch(
+                "msmart.device.AC.device.AirConditioner._send_commands_get_responses", return_value=[])
+        ):
+            await device.send_follow_me_temperature(21.0)
+
+            # Expect failure
+            self.assertRegex(
+                "\n".join(log.output), "did not respond to follow me temperature command.")
+
+    async def test_wrong_response(self) -> None:
+        """Test a warning is logged when the device responds with an unexpected response."""
+
+        # Create a dummy device
+        device = AC(0, 0, 0)
+
+        # Create fake response with the wrong class
+        resp = MagicMock(spec=PropertiesResponse)
+        resp.follow_me = False
+
+        with (
+            self.assertLogs("msmart", logging.WARNING) as log,
+            patch(
+                "msmart.device.AC.device.AirConditioner._send_commands_get_responses", return_value=[])
+        ):
+            await device.send_follow_me_temperature(21.0)
+
+            # Expect failure
+            self.assertRegex(
+                "\n".join(log.output), "did not respond to follow me temperature command.")
+
+
 class TestDeprecation(unittest.TestCase):
     """Test deprecation of device properties."""
 
@@ -1334,6 +1550,26 @@ class TestDeprecation(unittest.TestCase):
 
             self.assertRegex("\n".join(log.output),
                              "'flash_cool' is deprecated")
+
+    def test_deprecated_beep(self) -> None:
+        """Test accessing deprecated beep properties emits a warning."""
+
+        # Create dummy device
+        device = AC(0, 0, 0)
+
+        # Getter
+        with self.assertLogs("msmart", logging.DEBUG) as log:
+            beep = device.beep
+
+            self.assertRegex("\n".join(log.output),
+                             "'beep' is deprecated")
+
+        # Setter
+        with self.assertLogs("msmart", logging.DEBUG) as log:
+            device.beep = False
+
+            self.assertRegex("\n".join(log.output),
+                             "'beep' is deprecated")
 
 
 class TestCapabilityOverrides(unittest.TestCase):
@@ -1464,7 +1700,8 @@ class TestCapabilityOverrides(unittest.TestCase):
         # Alter default capabilities
         device._capabilities.set(AC.Capability.CUSTOM_FAN_SPEED, False)
         device._capabilities.set(AC.Capability.ECO, False)
-        device._capabilities.set(AC.Capability.TURBO, True)
+        device._capabilities.set(AC.Capability.TURBO_COOL, True)
+        device._capabilities.set(AC.Capability.TURBO_HEAT, True)
         device._capabilities.set(AC.Capability.SELF_CLEAN, True)
 
         # Assert the capabilities match

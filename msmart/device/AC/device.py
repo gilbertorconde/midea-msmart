@@ -15,8 +15,8 @@ from .command import (CapabilitiesResponse, Command, GetCapabilitiesCommand,
                       Group4Response, Group5Response, Group7Response,
                       Group11Response, InvalidResponseException,
                       PropertiesResponse, PropertyId, Response,
-                      SetPropertiesCommand, SetStateCommand, StateResponse,
-                      ToggleDisplayCommand)
+                      SetFollowMeTemperatureCommand, SetPropertiesCommand,
+                      SetStateCommand, StateResponse, ToggleDisplayCommand)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -30,6 +30,7 @@ class AirConditioner(Device):
         MEDIUM = 60
         LOW = 40
         SILENT = 20
+        MIN = 1
 
         DEFAULT = AUTO
 
@@ -84,6 +85,13 @@ class AirConditioner(Device):
 
         DEFAULT = OFF
 
+    class BreezeAwayDirection(MideaIntEnum):
+        OFF = 0
+        UP = 2
+        DOWN = 3
+
+        DEFAULT = OFF
+
     class BreezeMode(MideaIntEnum):
         OFF = 1
         BREEZE_AWAY = 2
@@ -119,8 +127,10 @@ class AirConditioner(Device):
         # Presets
         ECO = auto()
         FREEZE_PROTECTION = auto()
-        IECO = auto()
-        TURBO = auto()
+        IECO_COOL = auto()
+        IECO_HEAT = auto()
+        TURBO_COOL = auto()
+        TURBO_HEAT = auto()
 
         # UI
         DISPLAY_CONTROL = auto()
@@ -136,6 +146,7 @@ class AirConditioner(Device):
 
         # Breeze control
         BREEZE_AWAY = auto()
+        BREEZE_AWAY_DIRECTION = auto()
         BREEZE_CONTROL = auto()
         BREEZELESS = auto()
 
@@ -146,25 +157,32 @@ class AirConditioner(Device):
         OUT_SILENT = auto()
         PURIFIER = auto()
         SELF_CLEAN = auto()
+        SOUND = auto()
 
         DEFAULT = (
             CUSTOM_FAN_SPEED |
-            ECO | TURBO | FREEZE_PROTECTION |
+            ECO | TURBO_COOL | TURBO_HEAT | FREEZE_PROTECTION |
             DISPLAY_CONTROL | FILTER_REMINDER |
             PURIFIER
         )
 
+        # Aliases "deprecated" enums to keep overrides working
+        IECO = IECO_COOL | IECO_HEAT
+        TURBO = TURBO_COOL | TURBO_HEAT
+
     # Create a dict to map attributes to property values
     _PROPERTY_MAP = {
         PropertyId.BREEZE_AWAY: lambda s: s._breeze_mode == AirConditioner.BreezeMode.BREEZE_AWAY,
+        PropertyId.BREEZE_AWAY_DIRECTION: lambda s: s._breeze_away_direction,
         PropertyId.BREEZE_CONTROL: lambda s: s._breeze_mode,
         PropertyId.BREEZELESS: lambda s: s._breeze_mode == AirConditioner.BreezeMode.BREEZELESS,
         PropertyId.CASCADE: lambda s: s._cascade_mode,
         PropertyId.FLASH: lambda s: s._flash,
-        PropertyId.FRESH_AIR: lambda s: (s._fresh_air, s._fresh_air_fan_speed),
+        PropertyId.FRESH_AIR: lambda s: s._fresh_air_fan_speed,
         PropertyId.IECO: lambda s: (s._ieco_number, s._ieco),
         PropertyId.OUT_SILENT: lambda s: s._out_silent,
         PropertyId.RATE_SELECT: lambda s: s._rate_select,
+        PropertyId.SOUND: lambda s: s._sound,
         PropertyId.SWING_LR_ANGLE: lambda s: s._horizontal_swing_angle,
         PropertyId.SWING_UD_ANGLE: lambda s: s._vertical_swing_angle,
     }
@@ -185,7 +203,6 @@ class AirConditioner(Device):
                          device_type=DeviceType.AIR_CONDITIONER, **kwargs)
 
         # Basic controls
-        self._beep_on = False
         self._power_state = False
         self._target_temperature = 17.0
         self._target_humidity = 40
@@ -201,6 +218,7 @@ class AirConditioner(Device):
 
         self._fahrenheit_unit = False  # Display temperature in Fahrenheit
         self._display_on = False
+        self._sound = False
 
         # Advanced controls
         self._follow_me = False
@@ -213,10 +231,8 @@ class AirConditioner(Device):
         self._horizontal_swing_angle = AirConditioner.SwingAngle.OFF
         self._vertical_swing_angle = AirConditioner.SwingAngle.OFF
         self._cascade_mode = AirConditioner.CascadeMode.OFF
+        self._fresh_air_fan_speed = AirConditioner.FreshAirFanSpeed.OFF
         self._rate_select = AirConditioner.RateSelect.OFF
-        # Fresh air (新风): on/off plus a 0-100 fan speed
-        self._fresh_air = False
-        self._fresh_air_fan_speed = 0
 
         # Extended classic-protocol toggles (writable via SetStateCommand)
         self._power_save = False
@@ -235,14 +251,15 @@ class AirConditioner(Device):
         self._child_sleep = None
         self._water_full = None
         self._breeze_mode = AirConditioner.BreezeMode.OFF
+        self._breeze_away_direction = AirConditioner.BreezeAwayDirection.OFF
         self._aux_mode = AirConditioner.AuxHeatMode.OFF
 
         # Relative countdown timers in minutes. 0 indicates the timer is disabled.
         self._on_timer = 0
         self._off_timer = 0
         # Set when a timer value is changed so the next apply() asserts the
-        # "timingIsValid" bit. Cleared after the command is sent, matching the
-        # app which only marks timers valid when they are actually modified.
+        # "timingIsValid" bit. Unrelated changes leave it clear so they do not
+        # restart a running countdown.
         self._timer_dirty = False
 
         # Sensors
@@ -417,6 +434,11 @@ class AirConditioner(Device):
             if (value := res.get_property(PropertyId.FLASH)) is not None:
                 self._flash = value
 
+            if (fresh_air := res.get_property(PropertyId.FRESH_AIR)) is not None:
+                self._fresh_air_fan_speed = cast(
+                    AirConditioner.FreshAirFanSpeed,
+                    AirConditioner.FreshAirFanSpeed.get_from_value(fresh_air))
+
             if (value := res.get_property(PropertyId.SELF_CLEAN)) is not None:
                 self._self_clean_active = value
 
@@ -438,14 +460,19 @@ class AirConditioner(Device):
                     self._breeze_mode = (AirConditioner.BreezeMode.BREEZELESS if value
                                          else AirConditioner.BreezeMode.OFF)
 
-            if (value := res.get_property(PropertyId.FRESH_AIR)) is not None:
-                self._fresh_air, self._fresh_air_fan_speed = value
+            if (value := res.get_property(PropertyId.BREEZE_AWAY_DIRECTION)) is not None:
+                self._breeze_away_direction = cast(
+                    AirConditioner.BreezeAwayDirection,
+                    AirConditioner.BreezeAwayDirection.get_from_value(value))
 
             if (value := res.get_property(PropertyId.IECO)) is not None:
                 self._ieco = value
 
             if (value := res.get_property(PropertyId.OUT_SILENT)) is not None:
                 self._out_silent = value
+
+            if (value := res.get_property(PropertyId.SOUND)) is not None:
+                self._sound = value
 
         elif isinstance(res, Group1Response):
             _LOGGER.debug("Group 1 response payload from device %s: %s",
@@ -549,15 +576,19 @@ class AirConditioner(Device):
         if res.fan_auto:
             fan_speeds.append(AirConditioner.FanSpeed.AUTO)
         if res.fan_custom:
-            # Include additional MAX speed if custom speeds are supported
+            # Include additional MAX and MIN speed if custom speeds are supported
             fan_speeds.append(AirConditioner.FanSpeed.MAX)
+            fan_speeds.append(AirConditioner.FanSpeed.MIN)
 
         self._supported_fan_speeds = fan_speeds
         self._capabilities.set(
             AirConditioner.Capability.CUSTOM_FAN_SPEED, res.fan_custom)
 
         self._capabilities.set(AirConditioner.Capability.ECO, res.eco)
-        self._capabilities.set(AirConditioner.Capability.TURBO, res.turbo)
+        self._capabilities.set(
+            AirConditioner.Capability.TURBO_COOL, res.turbo_cool)
+        self._capabilities.set(
+            AirConditioner.Capability.TURBO_HEAT, res.turbo_heat)
         self._capabilities.set(
             AirConditioner.Capability.FREEZE_PROTECTION, res.freeze_protection)
 
@@ -602,9 +633,6 @@ class AirConditioner(Device):
             AirConditioner.Capability.FRESH_AIR, res.fresh_air)
 
         self._capabilities.set(
-            AirConditioner.Capability.FRESH_AIR, res.fresh_air)
-
-        self._capabilities.set(
             AirConditioner.Capability.SELF_CLEAN, res.self_clean)
 
         # Add supported rate select levels
@@ -634,11 +662,20 @@ class AirConditioner(Device):
             self._capabilities.set(
                 AirConditioner.Capability.BREEZELESS, res.breezeless)
 
-        self._capabilities.set(AirConditioner.Capability.IECO, res.ieco)
+        self._capabilities.set(
+            AirConditioner.Capability.BREEZE_AWAY_DIRECTION, res.breeze_away_direction)
+
+        self._capabilities.set(
+            AirConditioner.Capability.IECO_COOL, res.ieco_cool)
+        self._capabilities.set(
+            AirConditioner.Capability.IECO_HEAT, res.ieco_heat)
         self._ieco_number = res.ieco_number
 
         self._capabilities.set(
             AirConditioner.Capability.OUT_SILENT, res.out_silent)
+
+        self._capabilities.set(
+            AirConditioner.Capability.SOUND, res.sound)
 
         # Update supported properties from capabilities
         self._update_supported_properties()
@@ -648,14 +685,17 @@ class AirConditioner(Device):
         # Map of capability flag to property ID
         _CAPABILITY_MAP = {
             AirConditioner.Capability.BREEZE_AWAY: PropertyId.BREEZE_AWAY,
+            AirConditioner.Capability.BREEZE_AWAY_DIRECTION: PropertyId.BREEZE_AWAY_DIRECTION,
             AirConditioner.Capability.BREEZE_CONTROL: PropertyId.BREEZE_CONTROL,
             AirConditioner.Capability.BREEZELESS: PropertyId.BREEZELESS,
             AirConditioner.Capability.CASCADE: PropertyId.CASCADE,
             AirConditioner.Capability.FLASH: PropertyId.FLASH,
             AirConditioner.Capability.FRESH_AIR: PropertyId.FRESH_AIR,
-            AirConditioner.Capability.IECO: PropertyId.IECO,
+            AirConditioner.Capability.IECO_COOL: PropertyId.IECO,
+            AirConditioner.Capability.IECO_HEAT: PropertyId.IECO,
             AirConditioner.Capability.OUT_SILENT: PropertyId.OUT_SILENT,
             AirConditioner.Capability.SELF_CLEAN: PropertyId.SELF_CLEAN,
+            AirConditioner.Capability.SOUND: PropertyId.SOUND,
             AirConditioner.Capability.SWING_HORIZONTAL_ANGLE: PropertyId.SWING_LR_ANGLE,
             AirConditioner.Capability.SWING_VERTICAL_ANGLE: PropertyId.SWING_UD_ANGLE,
         }
@@ -758,11 +798,29 @@ class AirConditioner(Device):
 
         # Send the command and ignore all responses
         cmd = ToggleDisplayCommand()
-        cmd.beep_on = self._beep_on
+        cmd.beep_on = self._sound
         await self._send_commands_get_responses(cmd)
 
         # Force a refresh to get the updated display state
         await self.refresh()
+
+    async def send_follow_me_temperature(self, temperature: float) -> None:
+        """Report an external "Follow Me" temperature to the device."""
+
+        # Send command and ignore response
+        cmd = SetFollowMeTemperatureCommand()
+        cmd.beep_on = self._sound
+        cmd.temperature = temperature
+
+        response = await self._send_command_get_response_with_class(cmd, StateResponse)
+        if response:
+            self._update_state(response)
+            if not self._follow_me:
+                _LOGGER.warning(
+                    "Device %s follow me is not enabled.", self.id)
+        else:
+            _LOGGER.error(
+                "Device %s did not respond to follow me temperature command.", self.id)
 
     async def start_self_clean(self) -> None:
         """Start a self cleaning if the device supports it."""
@@ -824,7 +882,7 @@ class AirConditioner(Device):
                 "Device %s is not capable of property %r.", self.id, prop)
 
         # Always add buzzer property
-        properties[PropertyId.BUZZER] = self._beep_on
+        properties[PropertyId.BUZZER] = self._sound
 
         # Build command with properties
         cmd = SetPropertiesCommand(properties)
@@ -838,7 +896,7 @@ class AirConditioner(Device):
         def or_default(v, d) -> Any: return v if v is not None else d
 
         cmd = SetStateCommand()
-        cmd.beep_on = self._beep_on
+        cmd.beep_on = self._sound
         cmd.power_on = or_default(self._power_state, False)
         cmd.target_temperature = or_default(self._target_temperature, 25)
         cmd.operational_mode = self._operational_mode
@@ -976,14 +1034,6 @@ class AirConditioner(Device):
         self._update_supported_properties()
 
     @property
-    def beep(self) -> bool:
-        return self._beep_on
-
-    @beep.setter
-    def beep(self, tone: bool) -> None:
-        self._beep_on = tone
-
-    @property
     def power_state(self) -> Optional[bool]:
         return self._power_state
 
@@ -1095,6 +1145,25 @@ class AirConditioner(Device):
             else PropertyId.BREEZE_AWAY)
 
     @property
+    def supports_breeze_away_direction(self) -> bool:
+        return self._capabilities.has(AirConditioner.Capability.BREEZE_AWAY_DIRECTION)
+
+    @property
+    def breeze_away_direction(self) -> BreezeAwayDirection:
+        return self._breeze_away_direction
+
+    @breeze_away_direction.setter
+    def breeze_away_direction(self, direction: BreezeAwayDirection) -> None:
+        self._breeze_away_direction = direction
+
+        self._updated_properties.add(PropertyId.BREEZE_AWAY_DIRECTION)
+
+        # Breeze away direction is apparently only  accepted when accompanying a breeze away/mode command
+        self._updated_properties.add(
+            PropertyId.BREEZE_CONTROL if self._capabilities.has(AirConditioner.Capability.BREEZE_CONTROL)
+            else PropertyId.BREEZE_AWAY)
+
+    @property
     def supports_breeze_mild(self) -> bool:
         return self._capabilities.has(AirConditioner.Capability.BREEZE_CONTROL)
 
@@ -1178,6 +1247,19 @@ class AirConditioner(Device):
         self._updated_properties.add(PropertyId.CASCADE)
 
     @property
+    def supports_fresh_air(self) -> bool:
+        return self._capabilities.has(AirConditioner.Capability.FRESH_AIR)
+
+    @property
+    def fresh_air_fan_speed(self) -> FreshAirFanSpeed:
+        return self._fresh_air_fan_speed
+
+    @fresh_air_fan_speed.setter
+    def fresh_air_fan_speed(self, speed: FreshAirFanSpeed) -> None:
+        self._fresh_air_fan_speed = speed
+        self._updated_properties.add(PropertyId.FRESH_AIR)
+
+    @property
     def supports_eco(self) -> bool:
         return self._capabilities.has(AirConditioner.Capability.ECO)
 
@@ -1190,8 +1272,17 @@ class AirConditioner(Device):
         self._eco = enabled
 
     @property
+    def supports_ieco_cool(self) -> bool:
+        return self._capabilities.has(AirConditioner.Capability.IECO_COOL)
+
+    @property
+    def supports_ieco_heat(self) -> bool:
+        return self._capabilities.has(AirConditioner.Capability.IECO_HEAT)
+
+    @property
     def supports_ieco(self) -> bool:
-        return self._capabilities.has(AirConditioner.Capability.IECO)
+        return (self._capabilities.has(AirConditioner.Capability.IECO_COOL)
+                or self._capabilities.has(AirConditioner.Capability.IECO_HEAT))
 
     @property
     def ieco(self) -> Optional[bool]:
@@ -1214,29 +1305,6 @@ class AirConditioner(Device):
     def flash(self, enabled: bool) -> None:
         self._flash = enabled
         self._updated_properties.add(PropertyId.FLASH)
-
-    @property
-    def supports_fresh_air(self) -> bool:
-        return self._capabilities.has(AirConditioner.Capability.FRESH_AIR)
-
-    @property
-    def fresh_air(self) -> Optional[bool]:
-        return self._fresh_air
-
-    @fresh_air.setter
-    def fresh_air(self, enabled: bool) -> None:
-        self._fresh_air = enabled
-        self._updated_properties.add(PropertyId.FRESH_AIR)
-
-    @property
-    def fresh_air_fan_speed(self) -> int:
-        """Fresh air fan speed as a percentage (0-100)."""
-        return self._fresh_air_fan_speed
-
-    @fresh_air_fan_speed.setter
-    def fresh_air_fan_speed(self, speed: int) -> None:
-        self._fresh_air_fan_speed = max(0, min(100, int(speed)))
-        self._updated_properties.add(PropertyId.FRESH_AIR)
 
     # Extended classic-protocol toggles. These are applied via the full
     # SetStateCommand (like eco/turbo), so the setters only update local state.
@@ -1341,8 +1409,17 @@ class AirConditioner(Device):
         return self._water_full
 
     @property
+    def supports_turbo_cool(self) -> bool:
+        return self._capabilities.has(AirConditioner.Capability.TURBO_COOL)
+
+    @property
+    def supports_turbo_heat(self) -> bool:
+        return self._capabilities.has(AirConditioner.Capability.TURBO_HEAT)
+
+    @property
     def supports_turbo(self) -> bool:
-        return self._capabilities.has(AirConditioner.Capability.TURBO)
+        return (self._capabilities.has(AirConditioner.Capability.TURBO_COOL)
+                or self._capabilities.has(AirConditioner.Capability.TURBO_HEAT))
 
     @property
     def turbo(self) -> Optional[bool]:
@@ -1399,6 +1476,19 @@ class AirConditioner(Device):
     @property
     def display_on(self) -> Optional[bool]:
         return self._display_on
+
+    @property
+    def supports_sound(self) -> bool:
+        return self._capabilities.has(AirConditioner.Capability.SOUND)
+
+    @property
+    def sound(self) -> Optional[bool]:
+        return self._sound
+
+    @sound.setter
+    def sound(self, enabled: bool) -> None:
+        self._sound = enabled
+        self._updated_properties.add(PropertyId.SOUND)
 
     @property
     def supports_filter_reminder(self) -> bool:
@@ -1621,6 +1711,7 @@ class AirConditioner(Device):
             "vertical_swing_angle": self.vertical_swing_angle,
             "breezeless": self.breezeless,
             "breeze_away": self.breeze_away,
+            "breeze_away_direction": self.breeze_away_direction,
             "breeze_mild": self.breeze_mild,
             "cascade_mode": self.cascade_mode,
             "fresh_air_fan_speed": self.fresh_air_fan_speed,
@@ -1635,7 +1726,7 @@ class AirConditioner(Device):
             "freeze_protection": self.freeze_protection,
             "sleep": self.sleep,
             "display_on": self.display_on,
-            "beep": self.beep,
+            "sound": self.sound,
             "fahrenheit": self.fahrenheit,
             "filter_alert": self.filter_alert,
             "follow_me": self.follow_me,
@@ -1649,8 +1740,6 @@ class AirConditioner(Device):
             "error_code": self.error_code,
             "defrost": self.defrost_active,
             "out_silent": self.out_silent,
-            "fresh_air": self.fresh_air,
-            "fresh_air_fan_speed": self.fresh_air_fan_speed,
             "power_save": self.power_save,
             "low_frequency_fan": self.low_frequency_fan,
             "cosy_sleep_mode": self.cosy_sleep_mode,
@@ -1796,3 +1885,13 @@ class AirConditioner(Device):
     @deprecated("flash")
     def flash_cool(self, enabled: bool) -> None:
         self.flash = enabled
+
+    @property
+    @deprecated("sound")
+    def beep(self) -> Optional[bool]:
+        return self.sound
+
+    @beep.setter
+    @deprecated("sound")
+    def beep(self, enabled: bool) -> None:
+        self.sound = enabled
